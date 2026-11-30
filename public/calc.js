@@ -9,6 +9,12 @@
   // Vorbesessene Artikel kosten das Business 0€
   function effBuy(i) { return i.owned ? 0 : (i.buy_price || 0); }
 
+  // Erstattung an den Kaeufer (z.B. Ware nicht angekommen): das Geld ist weg,
+  // das Stueck auch. Versand und Einkauf bleiben als Kosten stehen.
+  function refundOf(i) { return i.refund_amount || 0; }
+  function saleRevenue(i) { return (i.sell_price || 0) - refundOf(i); }
+  function saleNet(i) { return saleRevenue(i) - (i.shipping_cost || 0); }
+
   function parentOf(i, items) { return i.parent_id ? items.find((x) => x.id === i.parent_id) || null : null; }
   function soldParts(lot, items) { return items.filter((p) => p.parent_id === lot.id && p.status === 'Verkauft'); }
 
@@ -30,8 +36,8 @@
     const qty = lotQty(lot, soldCount);
     const cost = effBuy(lot);
     const unitCost = cost / qty;
-    const revenue = sold.reduce((s, p) => s + (p.sell_price || 0), 0);
-    const net = sold.reduce((s, p) => s + (p.sell_price || 0) - (p.shipping_cost || 0), 0);
+    const revenue = sold.reduce((s, p) => s + saleRevenue(p), 0);
+    const net = sold.reduce((s, p) => s + saleNet(p), 0);
     const remaining = qty - soldCount;
     const orderResult = net - cost;
     const unitNet = (lot.part_price || 0) - (lot.part_shipping || 0);
@@ -89,7 +95,7 @@
     if (lot) return lotStats(lot, items).unitCost;
     return i.parent_id ? 0 : effBuy(i);
   }
-  function saleProfit(i, items) { return (i.sell_price || 0) - (i.shipping_cost || 0) - saleCost(i, items); }
+  function saleProfit(i, items) { return saleNet(i) - saleCost(i, items); }
 
   // Ein Paket, mehrere Stueck: Versand centgenau verteilen, Restcents tragen die ersten
   function splitShipping(total, count) {
@@ -121,8 +127,8 @@
         t.stockValue += s.stockValue;
       } else if (isSale(i)) {
         t.profit += saleProfit(i, items);
-        t.revenue += i.sell_price || 0;
-        t.received += (i.sell_price || 0) - (i.shipping_cost || 0);
+        t.revenue += saleRevenue(i);
+        t.received += saleNet(i);
         t.soldCount++;
       } else if (!i.parent_id) {
         t.stockCount++;
@@ -132,7 +138,7 @@
     return t;
   }
 
-  const api = { effBuy, segmentOf, inSegment, lotStats, lotHeat, saleCost, saleProfit, splitShipping, sales, statusOf, totals };
+  const api = { effBuy, refundOf, saleRevenue, saleNet, segmentOf, inSegment, lotStats, lotHeat, saleCost, saleProfit, splitShipping, sales, statusOf, totals };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Calc = api;
 })(this);

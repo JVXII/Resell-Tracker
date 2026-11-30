@@ -8,9 +8,10 @@ const VALID_SEGMENTS = ['reselling', 'handel'];
 function validateMoneyFields(body) {
   const errors = [];
   if ('segment' in body && !VALID_SEGMENTS.includes(body.segment)) errors.push(`segment must be one of: ${VALID_SEGMENTS.join(', ')}`);
-  for (const field of ['shipping_cost', 'part_shipping']) {
+  for (const field of ['shipping_cost', 'part_shipping', 'refund_amount']) {
     if (body[field] != null && (typeof body[field] !== 'number' || body[field] < 0)) errors.push(`${field} must be a non-negative number`);
   }
+  if (body.refund_date != null && !/^\d{4}-\d{2}-\d{2}$/.test(body.refund_date)) errors.push('refund_date must be YYYY-MM-DD');
   return errors;
 }
 
@@ -47,8 +48,8 @@ router.post('/import', (req, res) => {
 
   const existsStmt = req.db.prepare('SELECT 1 FROM items WHERE owner_id = ? AND order_nr = ?');
   const insertStmt = req.db.prepare(`
-    INSERT INTO items (owner_id, platform, title, sell_platform, order_nr, date, sold_date, buy_price, sell_price, status, tracking, image, owned, is_lot, parent_id, part_price, segment, shipping_cost, lot_qty, part_shipping)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    INSERT INTO items (owner_id, platform, title, sell_platform, order_nr, date, sold_date, buy_price, sell_price, status, tracking, image, owned, is_lot, parent_id, part_price, segment, shipping_cost, lot_qty, part_shipping, refund_amount, refund_date)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `);
 
   req.db.exec('BEGIN');
@@ -79,7 +80,9 @@ router.post('/import', (req, res) => {
         VALID_SEGMENTS.includes(e.segment) ? e.segment : 'reselling',
         e.shipping_cost ?? 0,
         e.lot_qty ?? null,
-        e.part_shipping ?? null
+        e.part_shipping ?? null,
+        e.refund_amount ?? null,
+        e.refund_date ?? null
       );
       imported++;
     }
@@ -116,6 +119,8 @@ router.get('/export', (req, res) => {
     shipping_cost: i.shipping_cost,
     lot_qty: i.lot_qty ?? null,
     part_shipping: i.part_shipping ?? null,
+    refund_amount: i.refund_amount ?? null,
+    refund_date: i.refund_date ?? null,
   }));
   res.setHeader('Content-Disposition', 'attachment; filename="resell-backup.json"');
   res.json(exported);
@@ -126,11 +131,11 @@ router.post('/', (req, res) => {
   const errors = validateItem(req.body);
   if (errors.length) return res.status(400).json({ errors });
 
-  const { platform, title, sell_platform, order_nr, date, sold_date, buy_price, sell_price, status, tracking, image, owned, is_lot, parent_id, part_price, segment, shipping_cost, lot_qty, part_shipping } = req.body;
+  const { platform, title, sell_platform, order_nr, date, sold_date, buy_price, sell_price, status, tracking, image, owned, is_lot, parent_id, part_price, segment, shipping_cost, lot_qty, part_shipping, refund_amount, refund_date } = req.body;
   const result = req.db.prepare(`
-    INSERT INTO items (owner_id, platform, title, sell_platform, order_nr, date, sold_date, buy_price, sell_price, status, tracking, image, owned, is_lot, parent_id, part_price, segment, shipping_cost, lot_qty, part_shipping)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-  `).run(req.userId, platform, title ?? null, sell_platform ?? null, order_nr ?? '', date, sold_date ?? null, buy_price, sell_price ?? null, status, tracking ?? null, image ?? null, owned ? 1 : 0, is_lot ? 1 : 0, parent_id ?? null, part_price ?? null, segment ?? 'reselling', shipping_cost ?? 0, lot_qty ?? null, part_shipping ?? null);
+    INSERT INTO items (owner_id, platform, title, sell_platform, order_nr, date, sold_date, buy_price, sell_price, status, tracking, image, owned, is_lot, parent_id, part_price, segment, shipping_cost, lot_qty, part_shipping, refund_amount, refund_date)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  `).run(req.userId, platform, title ?? null, sell_platform ?? null, order_nr ?? '', date, sold_date ?? null, buy_price, sell_price ?? null, status, tracking ?? null, image ?? null, owned ? 1 : 0, is_lot ? 1 : 0, parent_id ?? null, part_price ?? null, segment ?? 'reselling', shipping_cost ?? 0, lot_qty ?? null, part_shipping ?? null, refund_amount ?? null, refund_date ?? null);
 
   const item = req.db.prepare('SELECT * FROM items WHERE id = ?').get(result.lastInsertRowid);
   res.status(201).json(item);
@@ -155,7 +160,7 @@ router.put('/:id', (req, res) => {
 
   if (!canEdit) return res.status(403).json({ error: 'Forbidden' });
 
-  const allowed = ['platform', 'title', 'sell_platform', 'order_nr', 'date', 'sold_date', 'buy_price', 'sell_price', 'status', 'tracking', 'image', 'owned', 'is_lot', 'parent_id', 'part_price', 'segment', 'shipping_cost', 'lot_qty', 'part_shipping'];
+  const allowed = ['platform', 'title', 'sell_platform', 'order_nr', 'date', 'sold_date', 'buy_price', 'sell_price', 'status', 'tracking', 'image', 'owned', 'is_lot', 'parent_id', 'part_price', 'segment', 'shipping_cost', 'lot_qty', 'part_shipping', 'refund_amount', 'refund_date'];
   const updates = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
 
   if (updates.status && !VALID_STATUSES.includes(updates.status)) {

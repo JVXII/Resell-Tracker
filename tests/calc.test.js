@@ -212,3 +212,43 @@ describe('lotHeat', () => {
     expect(h.perWeek).toBeCloseTo(14, 2);
   });
 });
+
+describe('Erstattung (Ware nicht angekommen)', () => {
+  // Totem-Fall: 9 € verkauft, 1,80 € Versand bezahlt, 9 € an den Käufer zurück
+  const totem = (o) => [lot({ buy_price: 19, lot_qty: 19, part_price: 9, part_shipping: 1.8 }), part({ sell_price: 9, shipping_cost: 1.8, ...o })];
+
+  test('Gewinn eines erstatteten Teils: Versand und Stückkosten bleiben als Verlust', () => {
+    const items = totem({ refund_amount: 9 });
+    expect(Calc.saleProfit(items[1], items)).toBeCloseTo(-2.8, 2);
+  });
+
+  test('erstattetes Stück kommt nicht ins Lager zurück', () => {
+    const items = totem({ refund_amount: 9 });
+    const s = Calc.lotStats(items[0], items);
+    expect(s.remaining).toBe(18);
+    expect(s.revenue).toBeCloseTo(0, 2);
+    expect(s.net).toBeCloseTo(-1.8, 2);
+    expect(s.realized).toBeCloseTo(-2.8, 2);
+  });
+
+  test('Gesamtzahlen: Umsatz und Bargeld sinken um die Erstattung', () => {
+    const before = Calc.totals(totem());
+    const after = Calc.totals(totem({ refund_amount: 9 }));
+    expect(before.revenue - after.revenue).toBeCloseTo(9, 2);
+    expect(before.received - after.received).toBeCloseTo(9, 2);
+    expect(before.profit - after.profit).toBeCloseTo(9, 2);
+    expect(after.soldCount).toBe(1);
+  });
+
+  test('Erstattung landet im Bereich des Lots', () => {
+    const items = totem({ refund_amount: 9 });
+    expect(Calc.totals(items, 'handel').profit).toBeCloseTo(-2.8, 2);
+    expect(Calc.totals(items, 'reselling').profit).toBeCloseTo(0, 2);
+  });
+
+  test('Einzelartikel mit Teilerstattung', () => {
+    const item = { id: 5, status: 'Verkauft', buy_price: 10, sell_price: 30, shipping_cost: 4, refund_amount: 5 };
+    expect(Calc.saleProfit(item, [item])).toBeCloseTo(11, 2);
+    expect(Calc.saleRevenue(item)).toBeCloseTo(25, 2);
+  });
+});

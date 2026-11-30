@@ -480,6 +480,9 @@
   .opt-txt small{font-size:11.5px;font-weight:500;color:var(--faint);}
   /* Lot-Zeile + Teile in der Liste */
   .tag-lot{font-size:10px;font-weight:800;letter-spacing:0.06em;color:var(--text);background:rgba(255,255,255,0.1);padding:2px 7px;border-radius:6px;flex:none;}
+  .tag-refund{font-size:10px;font-weight:700;letter-spacing:0.03em;color:var(--red);background:rgba(255,80,80,0.1);padding:2px 7px;border-radius:6px;flex:none;margin-left:6px;}
+  .refund-box{grid-column:1/-1;}
+  .refund-box .opt-check{margin:0;}
   .tag-owned{font-size:10px;font-weight:700;letter-spacing:0.03em;color:var(--dim);background:rgba(255,255,255,0.05);padding:2px 7px;border-radius:6px;flex:none;}
   .lot-add,.lot-edit{border:none;background:transparent;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;padding:0;transition:color .14s;}
   .lot-add{color:var(--text);}
@@ -1260,6 +1263,14 @@
             <div class="profit-hint" id="lotPreview" style="margin-top:10px"></div>
           </div>
 
+          <div class="f-field refund-box" id="itemRefundBox" style="display:none">
+            <label class="opt-check"><input type="checkbox" id="itemRefundChk" onchange="toggleRefund('item')"><span class="opt-box"></span><span class="opt-txt">Geld an Käufer erstattet<small>z.B. Ware nicht angekommen — der Artikel ist weg, Einkauf und Versand bleiben als Kosten</small></span></label>
+            <div class="f-duo" id="itemRefundFields" style="display:none;margin-top:12px">
+              <div class="f-field"><label class="field-label" for="itemRefundAmt">Erstattet</label><div class="f-money"><input id="itemRefundAmt" type="number" step="0.01" min="0" class="form-input" placeholder="0,00"><span>€</span></div></div>
+              <div class="f-field"><label class="field-label" for="itemRefundDate">Erstattet am</label><input id="itemRefundDate" type="date" class="form-input"></div>
+            </div>
+          </div>
+
           <div class="f-field">
             <span class="field-label">Bild <span class="f-opt">optional</span></span>
             <div id="imgDrop" class="img-drop" tabindex="0" role="button" aria-label="Bild hochladen">
@@ -1303,6 +1314,13 @@
       <div><div class="field-label">Datum</div><input id="partDate" type="date" class="form-input"></div>
       <div id="partPlatformWrap"><div class="field-label">Verkaufsplattform (optional)</div>
         <select id="partPlatform" class="form-input"><option value="">—</option><option value="eBay">eBay</option><option value="Kleinanzeigen">Kleinanzeigen</option></select>
+      </div>
+      <div class="refund-box" id="partRefundBox" style="display:none">
+        <label class="opt-check"><input type="checkbox" id="partRefundChk" onchange="toggleRefund('part')"><span class="opt-box"></span><span class="opt-txt">Geld an Käufer erstattet<small>z.B. Ware nicht angekommen — das Stück kommt nicht ins Lager zurück, Versand bleibt als Kosten</small></span></label>
+        <div id="partRefundFields" style="display:none;margin-top:12px;grid-template-columns:1fr 1fr;gap:12px">
+          <div><div class="field-label">Erstattet €</div><input id="partRefundAmt" type="number" step="0.01" min="0" class="form-input" placeholder="0,00" oninput="updatePartHint()"></div>
+          <div><div class="field-label">Erstattet am</div><input id="partRefundDate" type="date" class="form-input"></div>
+        </div>
       </div>
       <div class="profit-hint" id="partHint" style="grid-column:span 2"></div>
       <button class="btn btn-primary" onclick="savePart()" style="grid-column:span 2;justify-content:center;padding:13px">Speichern</button>
@@ -1691,7 +1709,7 @@ const lotQtyEl=document.getElementById('lotQty');
 const partShippingEl=document.getElementById('partShipping');
 const shippingCostEl=document.getElementById('shippingCost');
 const segmentEl=document.getElementById('segment');
-isLotChkEl.addEventListener('change', ()=>{ syncFormSections(); });
+isLotChkEl.addEventListener('change', ()=>{ syncItemRefundBox(); syncFormSections(); });
 ownedChkEl.addEventListener('change', updateProfitHint);
 const imageUrlEl=document.getElementById('imageUrl');
 const searchEl=document.getElementById('search');
@@ -1770,6 +1788,7 @@ statusEl.addEventListener('change', ()=>{
   // Beim Umstellen auf "Verkauft" das Verkaufsdatum automatisch auf heute setzen
   if(sold && !soldDateEl.value){ soldDateEl.value=todayISO(); }
   soldDateEl.classList.toggle('has-value',!!soldDateEl.value);
+  syncItemRefundBox();
   syncFormSections();
 });
 soldDateEl.addEventListener('change', ()=>{ soldDateEl.classList.toggle('has-value',!!soldDateEl.value); });
@@ -1859,7 +1878,8 @@ async function saveItem(){
     owned:ownedChkEl.checked?1:0, is_lot:isLot?1:0,
     part_price:isLot?(parseFloat(partPriceEl.value)||null):null,
     segment:segmentEl.value, shipping_cost:isLot?0:(parseFloat(shippingCostEl.value)||0),
-    lot_qty:isLot?lotQty:null, part_shipping:isLot?(parseFloat(partShippingEl.value)||null):null };
+    lot_qty:isLot?lotQty:null, part_shipping:isLot?(parseFloat(partShippingEl.value)||null):null,
+    ...readRefund('item') };
   if(editId) data.id=editId;
   const method=editId?'PUT':'POST'; const url=editId?`/api/items/${editId}`:'/api/items';
   const res=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -1869,7 +1889,7 @@ async function saveItem(){
 
 async function deleteItem(id){ if(!confirm('Produkt löschen?')) return; await fetch(`/api/items/${id}`,{method:'DELETE'}); await loadItems(); toast('Gelöscht'); }
 
-function clearForm(){ titleEl.value=''; orderEl.value=''; dateEl.value=''; dateEl.classList.remove('has-value'); buyPriceEl.value=''; statusEl.value='Gekauft'; sellPriceEl.value=''; sellPlatformEl.value=''; imageUrlEl.value=''; setPickedImage(null); trackingEl.value=''; trackingEl.style.display='block'; soldDateEl.value=''; soldDateEl.classList.remove('has-value'); soldDateWrapEl.style.display='none'; ownedChkEl.checked=false; isLotChkEl.checked=false; partPriceEl.value=''; partPriceWrapEl.style.display='none'; lotQtyEl.value=''; partShippingEl.value=''; shippingCostEl.value=''; segmentEl.value=scope==='handel'?'handel':'reselling'; editId=null; }
+function clearForm(){ titleEl.value=''; orderEl.value=''; dateEl.value=''; dateEl.classList.remove('has-value'); buyPriceEl.value=''; statusEl.value='Gekauft'; sellPriceEl.value=''; sellPlatformEl.value=''; imageUrlEl.value=''; setPickedImage(null); trackingEl.value=''; trackingEl.style.display='block'; soldDateEl.value=''; soldDateEl.classList.remove('has-value'); soldDateWrapEl.style.display='none'; ownedChkEl.checked=false; isLotChkEl.checked=false; partPriceEl.value=''; partPriceWrapEl.style.display='none'; lotQtyEl.value=''; partShippingEl.value=''; shippingCostEl.value=''; segmentEl.value=scope==='handel'?'handel':'reselling'; editId=null; setRefundFields('item',null); syncItemRefundBox(); }
 
 function editItem(id){
   const item=items.find(i=>i.id===id); if(!item) return;
@@ -1882,8 +1902,43 @@ function editItem(id){
   trackingEl.value=item.tracking||''; trackingEl.style.display=item.status==='Gekauft'?'block':'none';
   soldDateEl.value=item.sold_date||''; soldDateEl.classList.toggle('has-value',!!item.sold_date); soldDateWrapEl.style.display=item.status==='Verkauft'?'block':'none';
   ownedChkEl.checked=!!item.owned; isLotChkEl.checked=!!item.is_lot; partPriceEl.value=item.part_price!=null?item.part_price:''; partPriceWrapEl.style.display=item.is_lot?'block':'none';
-  editId=id; document.getElementById('editExtra').style.display='flex'; updateReimbBtn(); openModal(item.is_lot?'Lot bearbeiten':'Artikel bearbeiten');
+  editId=id; document.getElementById('editExtra').style.display='flex'; updateReimbBtn();
+  setRefundFields('item', item); syncItemRefundBox();
+  openModal(item.is_lot?'Lot bearbeiten':'Artikel bearbeiten');
 }
+
+// ---- Erstattung an den Käufer (gleiches Bedienteil im Artikel- und Teil-Dialog) ----
+const refundEl=(k,part)=>document.getElementById(k+'Refund'+part);
+function setRefundFields(k, item){
+  const on=item&&item.refund_amount!=null;
+  refundEl(k,'Chk').checked=on;
+  refundEl(k,'Amt').value=on?item.refund_amount:'';
+  const d=refundEl(k,'Date'); d.value=on?(item.refund_date||''):''; d.classList.toggle('has-value',!!d.value);
+  refundEl(k,'Fields').style.display=on?'grid':'none';
+}
+function toggleRefund(k){
+  const on=refundEl(k,'Chk').checked;
+  refundEl(k,'Fields').style.display=on?'grid':'none';
+  if(on){
+    const amt=refundEl(k,'Amt'), d=refundEl(k,'Date');
+    if(!amt.value) amt.value=document.getElementById(k==='part'?'partSell':'sellPrice').value;   // meist der volle Verkaufspreis
+    if(!d.value){ d.value=todayISO(); d.classList.add('has-value'); }
+  }
+  if(k==='part') updatePartHint();
+}
+// Ohne Haken (oder Feld unsichtbar) wird eine bestehende Erstattung wieder entfernt
+function readRefund(k){
+  const box=refundEl(k,'Box');
+  if(box.style.display==='none'||!refundEl(k,'Chk').checked) return { refund_amount:null, refund_date:null };
+  const amt=parseFloat(refundEl(k,'Amt').value);
+  return { refund_amount:Number.isFinite(amt)&&amt>0?amt:0, refund_date:refundEl(k,'Date').value||todayISO() };
+}
+// Nur bei bestehenden, verkauften Einzelartikeln
+function syncItemRefundBox(){
+  const show=!!editId && !isLotChkEl.checked && statusEl.value==='Verkauft';
+  refundEl('item','Box').style.display=show?'':'none';
+}
+function refundTag(i){ return i.refund_amount!=null?`<span class="tag-refund" title="Erstattet${i.refund_date?' am '+formatDate(i.refund_date):''}">erstattet −${euroDE(i.refund_amount)}</span>`:''; }
 function updateReimbBtn(){ const b=document.getElementById('reimbToggle'); const on=!!reimbursedItems[editId]; b.classList.toggle('on',on); b.textContent=on?'✓ Privates Geld erstattet':'Privates Geld erstattet'; }
 function toggleReimbursedModal(){ if(!editId) return; reimbursedItems[editId]=!reimbursedItems[editId]; localStorage.setItem('reimbursedItems',JSON.stringify(reimbursedItems)); updateReimbBtn(); renderItems(); }
 function deleteFromModal(){ if(!editId) return; const id=editId; closeModal(); deleteItem(id); }
@@ -1899,10 +1954,12 @@ function openPartModal(lotId, partId){
     document.getElementById('part-title').textContent='Teil bearbeiten';
     nameEl.value=p.title||''; sellEl.value=p.sell_price!=null?p.sell_price:''; shipEl.value=p.shipping_cost||''; dEl.value=p.date||''; pEl.value=p.sell_platform||'';
     document.getElementById('partEditExtra').style.display='block';
+    setRefundFields('part', p); refundEl('part','Box').style.display='';
   } else {
     document.getElementById('part-title').textContent=`Teil verkauft · ${lot.title||'Lot'}`;
     nameEl.value=''; sellEl.value=lot.part_price!=null?lot.part_price:''; shipEl.value=lot.part_shipping||''; dEl.value=new Date().toISOString().slice(0,10); pEl.value=lot.sell_platform||'';
     document.getElementById('partEditExtra').style.display='none';
+    setRefundFields('part', null); refundEl('part','Box').style.display='none';
   }
   dEl.classList.toggle('has-value',!!dEl.value);
   document.getElementById('partQty').value='1';
@@ -1920,7 +1977,7 @@ function updatePartHint(){
   if(!el||!lot||!Number.isFinite(sell)||!count){ if(el){ el.className='profit-hint'; el.innerHTML=''; } return; }
   const s=lotStats(lot), overflow=!partEditId && count>s.remaining;
   const qty=overflow ? s.soldCount+count : s.qty;
-  const profit=(sell-s.cost/qty)*count-(parseFloat(document.getElementById('partShip').value)||0);
+  const profit=(sell-s.cost/qty)*count-(parseFloat(document.getElementById('partShip').value)||0)-(readRefund('part').refund_amount||0);
   el.className='profit-hint on '+(profit>=0?'pos':'neg');
   el.innerHTML=`Gewinn <b>${euroSigned(profit)}</b>`+(count>1?` · <b>${euroSigned(profit/count)}</b> pro Stück`:'')+(overflow?` <span style="color:var(--faint);font-weight:600">— nur noch ${s.remaining} von ${s.qty} Stück offen, die Kosten verteilen sich dann auf ${qty}</span>`:'');
 }
@@ -1941,7 +1998,7 @@ async function savePart(){
   const date=document.getElementById('partDate').value || new Date().toISOString().slice(0,10);
   const data={ platform:lot.platform, title:document.getElementById('partName').value.trim()||'Teil',
     sell_platform:document.getElementById('partPlatform').value||null, order_nr:'', date, sold_date:date,
-    buy_price:0, sell_price:sell, status:'Verkauft', parent_id:partLotId };
+    buy_price:0, sell_price:sell, status:'Verkauft', parent_id:partLotId, ...readRefund('part') };
   const method=partEditId?'PUT':'POST'; const url=partEditId?`/api/items/${partEditId}`:'/api/items';
   // Jedes Stück bleibt ein eigener Verkauf, das Paket zahlt den Versand nur einmal
   const shipping=Calc.splitShipping(parseFloat(document.getElementById('partShip').value)||0, count);
@@ -1997,7 +2054,7 @@ function renderPartRow(p){
   const profit=profitOf(p);
   return `<div class="part-row" onclick="openPartModal(${p.parent_id},${p.id})">
     <div class="part-line"></div>
-    <div class="part-name">${itemLabel(p)}</div>
+    <div class="part-name">${itemLabel(p)}${refundTag(p)}</div>
     <div class="part-meta">${formatDate(p.date)}${p.sell_platform?' · '+fmtPlatform(p.sell_platform):''} · ${euroDE(p.sell_price||0)}${p.shipping_cost?' − Versand '+euroDE(p.shipping_cost):''}</div>
     <div class="part-price ${profit>=0?'pos':'neg'}">${euroSigned(profit)}</div>
   </div>`;
@@ -2032,7 +2089,7 @@ function renderItems(){
   const body=tableBodyEl; body.innerHTML='';
   const searchText=searchEl.value.toLowerCase();
   const STATUS_ORDER={ 'Verkauft':0,'Lager':1,'Gekauft':2 };
-  const rowProfit=i=>i.is_lot?lotStats(i).realized:(i.sell_price||0)-(i.shipping_cost||0)-effBuy(i);
+  const rowProfit=i=>i.is_lot?lotStats(i).realized:Calc.saleNet(i)-effBuy(i);
   const sorted=items.slice().sort((a,b)=>{
     switch(sortBy){
       case 'date-asc': return new Date(a.date||'1970-01-01')-new Date(b.date||'1970-01-01');
@@ -2061,7 +2118,7 @@ function renderItems(){
     pageItems.forEach((item,idx)=>{
       const divider=idx<pageItems.length-1?'<div class="row-divider"></div>':'';
       if(item.is_lot){ body.innerHTML+=renderLotRow(item)+divider; return; }
-      const buy=effBuy(item), sell=item.sell_price||0, profit=sell-(item.shipping_cost||0)-buy;
+      const buy=effBuy(item), sell=item.sell_price||0, profit=Calc.saleNet(item)-buy;
       const hasSale=sell||item.status==='Verkauft';   // auch ein Verkauf für 0 € ist ein Ergebnis
       const profitClass=hasSale?(profit>=0?'pos':'neg'):'';
       const profitStr=hasSale?euroSigned(profit):'—';
@@ -2074,7 +2131,7 @@ function renderItems(){
       body.innerHTML+=`<div class="item-row grid-row" onclick="editItem(${item.id})">
         <div class="thumb ${thumbClass(item.platform)}">${thumbInner}</div>
         <div class="item-main">
-          <div class="item-title">${itemLabel(item)}${ownedTag}${reimbDot}${trackInline}</div>
+          <div class="item-title">${itemLabel(item)}${ownedTag}${refundTag(item)}${reimbDot}${trackInline}</div>
           <div class="item-sub">${platformDisplay} · ${formatDate(item.date)}</div>
         </div>
         <div class="col-num col-ek muted">${buy.toFixed(2)}€</div>
@@ -2111,7 +2168,7 @@ function mobileRow(item){
       <div class="mv-chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></div>
     </div>`;
   }
-  const buy=effBuy(item), sell=item.sell_price||0, profit=sell-(item.shipping_cost||0)-buy;
+  const buy=effBuy(item), sell=item.sell_price||0, profit=Calc.saleNet(item)-buy;
   const hasSale=sell||item.status==='Verkauft';
   const cls=hasSale?(profit>=0?'pos':'neg'):'';
   const valStr=hasSale?euroSigned(profit):buy.toFixed(2)+'€';
@@ -2120,7 +2177,7 @@ function mobileRow(item){
   const reimbDot=reimbursedItems[item.id]?`<span class="reimb-dot" title="Privates Geld erstattet">●</span>`:'';
   return `<div class="mv-row" onclick="editItem(${item.id})">
     <div class="mv-thumb ${thumbClass(item.platform)}">${inner}</div>
-    <div class="mv-main"><div class="mv-title">${itemLabel(item)}${ownedTag}${reimbDot}</div><div class="mv-sub">${pd} · ${formatDate(item.date)}</div></div>
+    <div class="mv-main"><div class="mv-title">${itemLabel(item)}${ownedTag}${refundTag(item)}${reimbDot}</div><div class="mv-sub">${pd} · ${formatDate(item.date)}</div></div>
     <div class="mv-right"><div class="mv-amt ${cls}">${valStr}</div><span class="badge status-${item.status}">${item.status}</span></div>
     <div class="mv-chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></div>
   </div>`;
@@ -2177,7 +2234,7 @@ function renderDashboard(){
   const prevDate=new Date(now.getFullYear(), now.getMonth()-1, 1); const prevYm=ym(prevDate);
   let curP=0,prevP=0,curR=0,prevR=0,curC=0,prevC=0;
   salesInScope().forEach(i=>{
-    const s=i.sell_price||0, p=profitOf(i);
+    const s=Calc.saleRevenue(i), p=profitOf(i);
     const m=(saleDate(i)||'').slice(0,7);
     if(m===curYm){ curP+=p; curR+=s; curC++; }
     else if(m===prevYm){ prevP+=p; prevR+=s; prevC++; }
@@ -2393,7 +2450,7 @@ function renderRecentSales(){
     .sort((a,b)=> (new Date(saleDate(b)||0)-new Date(saleDate(a)||0)) || (new Date(b.created_at||0)-new Date(a.created_at||0))).slice(0,5);
   if(sold.length===0){ el.innerHTML='<div class="ov-empty">Noch keine Verkäufe</div>'; return; }
   el.innerHTML=sold.map(i=>{
-    const got=i.sell_price||0, profit=profitOf(i), cost=got-profit;
+    const got=Calc.saleRevenue(i), profit=profitOf(i), cost=got-profit;
     const initial=itemInitial(i);
     const inner=i.image?`<img src="${i.image}">`:initial;
     const open=i.parent_id?`openPartModal(${i.parent_id},${i.id})`:`editItem(${i.id})`;

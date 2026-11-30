@@ -256,3 +256,38 @@ describe('Bereich, Versand und Stückzahl', () => {
     expect(list.find((i) => i.order_nr === 'I2').segment).toBe('reselling');
   });
 });
+
+describe('Erstattung', () => {
+  const sale = { platform: 'eBay', order_nr: 'R1', date: '2026-11-10', buy_price: 3, status: 'Verkauft', sell_price: 9, shipping_cost: 1.8 };
+
+  test('Erstattung buchen, ändern und wieder entfernen', async () => {
+    const agent = request.agent(app);
+    await login(agent, user.id);
+    const created = await agent.post('/api/items').send(sale);
+    expect(created.body.refund_amount).toBeNull();
+    const refunded = await agent.put(`/api/items/${created.body.id}`).send({ refund_amount: 9, refund_date: '2026-11-30' });
+    expect(refunded.status).toBe(200);
+    expect(refunded.body).toMatchObject({ refund_amount: 9, refund_date: '2026-11-30', status: 'Verkauft' });
+    const undone = await agent.put(`/api/items/${created.body.id}`).send({ refund_amount: null, refund_date: null });
+    expect(undone.body).toMatchObject({ refund_amount: null, refund_date: null });
+  });
+
+  test('ungültige Erstattung wird abgelehnt', async () => {
+    const agent = request.agent(app);
+    await login(agent, user.id);
+    const created = await agent.post('/api/items').send(sale);
+    expect((await agent.put(`/api/items/${created.body.id}`).send({ refund_amount: -1 })).status).toBe(400);
+    expect((await agent.put(`/api/items/${created.body.id}`).send({ refund_amount: 9, refund_date: '30.11.2026' })).status).toBe(400);
+  });
+
+  test('Export und Import behalten die Erstattung', async () => {
+    const agent = request.agent(app);
+    await login(agent, user.id);
+    await agent.post('/api/items').send({ ...sale, refund_amount: 9, refund_date: '2026-11-30' });
+    const exported = (await agent.get('/api/items/export')).body;
+    expect(exported[0]).toMatchObject({ refund_amount: 9, refund_date: '2026-11-30' });
+    await agent.post('/api/items/import').send([{ ...exported[0], order: 'R2' }]);
+    const list = (await agent.get('/api/items')).body;
+    expect(list.find((i) => i.order_nr === 'R2')).toMatchObject({ refund_amount: 9, refund_date: '2026-11-30' });
+  });
+});

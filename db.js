@@ -73,6 +73,9 @@ function applyMigrations(db) {
   try { db.exec(`ALTER TABLE items ADD COLUMN shipping_cost REAL NOT NULL DEFAULT 0;`); } catch (_) {}
   try { db.exec(`ALTER TABLE items ADD COLUMN lot_qty INTEGER;`); } catch (_) {}
   try { db.exec(`ALTER TABLE items ADD COLUMN part_shipping REAL;`); } catch (_) {}
+  // Erstattung an den Kaeufer (z.B. Ware nicht angekommen); NULL = keine
+  try { db.exec(`ALTER TABLE items ADD COLUMN refund_amount REAL;`); } catch (_) {}
+  try { db.exec(`ALTER TABLE items ADD COLUMN refund_date TEXT;`); } catch (_) {}
   try { db.exec(`ALTER TABLE users ADD COLUMN balance REAL NOT NULL DEFAULT 0;`); } catch (_) {}
   try { db.exec(`ALTER TABLE users ADD COLUMN goal_title TEXT;`); } catch (_) {}
   try { db.exec(`ALTER TABLE users ADD COLUMN goal_target REAL;`); } catch (_) {}
