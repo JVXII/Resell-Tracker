@@ -14,19 +14,21 @@
   const BRIEF_MARGIN = 2.0, BRIEF_ROTATE = 90;
   // DPD (z. B. Vinted Shop2Shop): A6-Label oben links auf A4. Gesucht wird in der
   // oberen linken Viertelseite, Autofit schneidet eng auf den Inhalt zu.
-  // Als 1 Etikett hochkant (~0,59); geteilt in 3 Teile, je 90° gedreht, fast Originalgröße (~0,97).
+  // Als 1 Etikett hochkant (~0,59); geteilt in 4 Teile, jedes füllt sein Etikett (~0,97–2,0).
   const DPD_REGION_A4 = { x0: 0, y0: 420.9, x1: 297.6, y1: 841.89 };
   const DPD_MARGIN = 2.0;
   // Schnitte an den beiden durchgehenden Trennlinien des DPD-Labels (Anteil der Höhe von oben):
   // 1) unter der Empfängeradresse, 2) unter DPD-Box/2D-Code → Barcode & 2D-Code bleiben ganz.
   const DPD_CUTS = [0.318, 0.594];
-  const DPD_SNAP = 0.06; // Suchfenster ± Anteil der Höhe für die Trennlinie
+  const DPD_SNAP = 0.06; // Suchfenster ± Anteil der Höhe/Breite für die Trennlinie
+  // Oberer Block wird senkrecht zwischen Empfänger und Absender geteilt (Anteil der Breite)
+  const DPD_VCUT = 0.69;
 
   const PRESETS = {
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
     brief:      { label: 'DHL Brief',      hint: '1 Etikett · gedreht',     mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: false },
     briefGross: { label: 'DHL Brief Groß', hint: '1 Etikett · Auto-Zoom',   mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: true },
-    dpd:        { label: 'DPD Paket',      hint: '3 Teile · gedreht · 62×100 mm', mode: 'dpd3', margin: DPD_MARGIN },
+    dpd:        { label: 'DPD Paket',      hint: '4 Teile · groß · 62×100 mm', mode: 'dpd3', margin: DPD_MARGIN },
     dpdKlein:   { label: 'DPD Paket klein', hint: '1 Etikett · 62×100 mm',  mode: 'single', rotate: 0, margin: DPD_MARGIN, autofit: true, region: 'dpd', suffix: 'DPD' },
   };
 
@@ -152,85 +154,134 @@
     } catch (e) { return region; }
   }
 
-  // ----- Durchgehende waagerechte Linien im Bereich finden (y in PDF-Punkten) -----
-  async function findHRules(region, dpi = 200, minFill = 0.85) {
-    try {
-      ensurePdfJs();
-      if (!window.pdfjsLib) return [];
-      const doc = await pdfjsLib.getDocument({ data: fileBytes.slice() }).promise;
-      const page = await doc.getPage(1);
-      const H = page.getViewport({ scale: 1 }).height;
-      const scale = dpi / 72;
-      const vp = page.getViewport({ scale });
-      const cv = document.createElement('canvas');
-      cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-      const ctx = cv.getContext('2d', { willReadFrequently: true });
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      const sx = Math.max(0, Math.floor(region.x0 * scale));
-      const ex = Math.min(cv.width, Math.ceil(region.x1 * scale));
-      const syTop = Math.max(0, Math.floor((H - region.y1) * scale));
-      const syBot = Math.min(cv.height, Math.ceil((H - region.y0) * scale));
-      const w = ex - sx, h = syBot - syTop;
-      if (w <= 0 || h <= 0) return [];
-      const data = ctx.getImageData(sx, syTop, w, h).data;
-      const rules = [];
-      let runStart = -1;
-      for (let y = 0; y <= h; y++) {
-        let dark = 0;
-        if (y < h) {
-          for (let x = 0; x < w; x++) {
-            const i = (y * w + x) * 4;
-            if (data[i] < 128 && data[i + 1] < 128 && data[i + 2] < 128) dark++;
-          }
-        }
-        const isRule = y < h && dark / w >= minFill;
-        if (isRule && runStart < 0) runStart = y;
-        if (!isRule && runStart >= 0) {
-          const mid = (runStart + y - 1) / 2;
-          rules.push(region.y1 - mid / scale);
-          runStart = -1;
-        }
-      }
-      return rules;
-    } catch (e) { return []; }
+  // ----- Seite 1 einmal rastern (für Linien-Suche und Autofit der DPD-Teile) -----
+  async function rasterPage(dpi = 200) {
+    ensurePdfJs();
+    if (!window.pdfjsLib) return null;
+    const doc = await pdfjsLib.getDocument({ data: fileBytes.slice() }).promise;
+    const page = await doc.getPage(1);
+    const H = page.getViewport({ scale: 1 }).height;
+    const scale = dpi / 72;
+    const vp = page.getViewport({ scale });
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    return { ctx, W: cv.width, Hpx: cv.height, H, scale };
   }
 
-  // ----- DPD in 3 Teile, je 90° gedreht auf 62×100 mm -----
-  async function buildDpd3(srcPage, margin) {
-    const { PDFDocument, degrees } = PDFLib;
-    const crop = await autofitCrop(dpdRegion(srcPage));
-    const ch = crop.y1 - crop.y0, cw = crop.x1 - crop.x0;
-    const rules = await findHRules(crop);
-    const cutsY = DPD_CUTS.map((f) => {
-      const target = crop.y1 - f * ch;
-      let best = null;
-      for (const r of rules) {
-        if (Math.abs(r - target) <= DPD_SNAP * ch && (best === null || Math.abs(r - target) < Math.abs(best - target))) best = r;
-      }
-      return best === null ? target : best;
-    });
-    const bounds = [crop.y1, ...cutsY, crop.y0];
-    const pieces = [];
-    for (let i = 0; i < bounds.length - 1; i++) pieces.push({ x0: crop.x0, x1: crop.x1, y1: bounds[i], y0: bounds[i + 1] });
+  function regionPixels(r, region) {
+    const sx = Math.max(0, Math.floor(region.x0 * r.scale));
+    const ex = Math.min(r.W, Math.ceil(region.x1 * r.scale));
+    const sy = Math.max(0, Math.floor((r.H - region.y1) * r.scale));
+    const ey = Math.min(r.Hpx, Math.ceil((r.H - region.y0) * r.scale));
+    const w = ex - sx, h = ey - sy;
+    if (w <= 0 || h <= 0) return null;
+    return { data: r.ctx.getImageData(sx, sy, w, h).data, w, h, sx, sy };
+  }
 
-    // gedreht: Label-Breite läuft entlang der 100 mm, Teil-Höhe quer über 62 mm
+  // Durchgehende Linien finden. axis 'h' → y-Werte (PDF-pt), axis 'v' → x-Werte (PDF-pt)
+  function findRules(r, region, axis, minFill = 0.85) {
+    const px = r && regionPixels(r, region);
+    if (!px) return [];
+    const { data, w, h } = px;
+    const n = axis === 'h' ? h : w, m = axis === 'h' ? w : h;
+    const dark = (x, y) => { const i = (y * w + x) * 4; return data[i] < 128 && data[i + 1] < 128 && data[i + 2] < 128; };
+    const rules = [];
+    let runStart = -1;
+    for (let a = 0; a <= n; a++) {
+      let cnt = 0;
+      if (a < n) for (let b = 0; b < m; b++) if (axis === 'h' ? dark(b, a) : dark(a, b)) cnt++;
+      const isRule = a < n && cnt / m >= minFill;
+      if (isRule && runStart < 0) runStart = a;
+      if (!isRule && runStart >= 0) {
+        const mid = (runStart + a - 1) / 2;
+        rules.push(axis === 'h' ? region.y1 - mid / r.scale : region.x0 + mid / r.scale);
+        runStart = -1;
+      }
+    }
+    return rules;
+  }
+
+  // Ziel-Position auf die nächste gefundene Linie im Fangbereich ziehen
+  function snap(target, rules, tol) {
+    let best = null;
+    for (const v of rules) if (Math.abs(v - target) <= tol && (best === null || Math.abs(v - target) < Math.abs(best - target))) best = v;
+    return best === null ? target : best;
+  }
+
+  // Engster Inhalts-Crop innerhalb eines Bereichs (auf schon gerasterter Seite)
+  function tightCrop(r, region, pad = 2) {
+    const px = r && regionPixels(r, region);
+    if (!px) return region;
+    const { data, w, h } = px;
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < 0) return region;
+    return {
+      x0: Math.max(region.x0, region.x0 + minX / r.scale - pad),
+      x1: Math.min(region.x1, region.x0 + (maxX + 1) / r.scale + pad),
+      y1: Math.min(region.y1, region.y1 - minY / r.scale + pad),
+      y0: Math.max(region.y0, region.y1 - (maxY + 1) / r.scale - pad),
+    };
+  }
+
+  // Ein Teil möglichst groß auf 62×100 mm: hochkant oder 90° gedreht, je nachdem was größer wird
+  async function buildPiece(srcPage, p, margin, name) {
+    const { PDFDocument, degrees } = PDFLib;
+    const cw = p.x1 - p.x0, ch = p.y1 - p.y0;
     const lw_pt = mm2pt(QL_W), lh_pt = mm2pt(QL_H);
     const sw_pt = mm2pt(QL_W - 2 * margin), sh_pt = mm2pt(QL_H - 2 * margin);
     const ox = mm2pt(margin), oy = mm2pt(margin);
-    // gleicher Maßstab für alle Teile, damit sie zusammen wie ein Label aussehen
-    const sc = Math.min(...pieces.map((p) => Math.min(sw_pt / (p.y1 - p.y0), sh_pt / cw)));
+    const s0 = Math.min(sw_pt / cw, sh_pt / ch);
+    const s90 = Math.min(sw_pt / ch, sh_pt / cw);
+    const doc = await PDFDocument.create();
+    const emb = await doc.embedPage(srcPage, { left: p.x0, bottom: p.y0, right: p.x1, top: p.y1 });
+    const pg = doc.addPage([lw_pt, lh_pt]);
+    if (s90 > s0) {
+      const sc = s90;
+      const cx = ox + (sw_pt - ch * sc) / 2;
+      const cy = oy + (sh_pt - cw * sc) / 2;
+      pg.drawPage(emb, { x: cx + ch * sc, y: cy, xScale: sc, yScale: sc, rotate: degrees(90) });
+    } else {
+      const sc = s0;
+      const cx = ox + (sw_pt - cw * sc) / 2;
+      const cy = oy + (sh_pt - ch * sc) / 2;
+      pg.drawPage(emb, { x: cx, y: cy, xScale: sc, yScale: sc });
+    }
+    return { name, bytes: await doc.save() };
+  }
 
+  // ----- DPD in 4 Teile auf 62×100 mm, jedes Teil füllt das Etikett -----
+  // 1 Empfänger · 2 Absender/Depot (Logos) · 3 DPD-Box + 2D-Code · 4 Routing + Barcode
+  async function buildDpd3(srcPage, margin) {
+    const r = await rasterPage();
+    const crop = r ? tightCrop(r, dpdRegion(srcPage), 4) : await autofitCrop(dpdRegion(srcPage));
+    const ch = crop.y1 - crop.y0, cw = crop.x1 - crop.x0;
+    const hRules = findRules(r, crop, 'h');
+    const [cut1, cut2] = DPD_CUTS.map((f) => snap(crop.y1 - f * ch, hRules, DPD_SNAP * ch));
+
+    // Oberer Block: senkrechte Linie zwischen Empfänger und Absender suchen
+    const top = { x0: crop.x0, x1: crop.x1, y1: crop.y1, y0: cut1 };
+    const vRules = findRules(r, top, 'v', 0.6);
+    const vCut = snap(crop.x0 + DPD_VCUT * cw, vRules, DPD_SNAP * cw);
+
+    const pieces = [
+      { x0: crop.x0, x1: vCut, y1: crop.y1, y0: cut1, tag: 'Empfaenger' },
+      { x0: vCut, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Absender' },
+      { x0: crop.x0, x1: crop.x1, y1: cut1, y0: cut2, tag: '2D-Code' },
+      { x0: crop.x0, x1: crop.x1, y1: cut2, y0: crop.y0, tag: 'Barcode' },
+    ];
     const out = [];
     for (let i = 0; i < pieces.length; i++) {
-      const p = pieces[i];
-      const ph = p.y1 - p.y0;
-      const doc = await PDFDocument.create();
-      const emb = await doc.embedPage(srcPage, { left: p.x0, bottom: p.y0, right: p.x1, top: p.y1 });
-      const pg = doc.addPage([lw_pt, lh_pt]);
-      const cx = ox + (sw_pt - ph * sc) / 2;
-      const cy = oy + (sh_pt - cw * sc) / 2;
-      pg.drawPage(emb, { x: cx + ph * sc, y: cy, xScale: sc, yScale: sc, rotate: degrees(90) });
-      out.push({ name: `${fileName}_DPD_Teil_${i + 1}.pdf`, bytes: await doc.save() });
+      const p = r ? tightCrop(r, pieces[i]) : pieces[i];
+      out.push(await buildPiece(srcPage, p, margin, `${fileName}_DPD_${i + 1}_${pieces[i].tag}.pdf`));
     }
     return out;
   }
