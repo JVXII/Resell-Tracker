@@ -21,6 +21,8 @@
   // 1) unter der Empfängeradresse, 2) unter DPD-Box/2D-Code → Barcode & 2D-Code bleiben ganz.
   const DPD_CUTS = [0.318, 0.594];
   const DPD_SNAP = 0.06; // Suchfenster ± Anteil der Höhe für die Trennlinie
+  // Etikett 1 (nur Text, kein Code) darf quer gestreckt werden, damit es bis an den Rand geht
+  const DPD_MAX_STRETCH = 1.5;
 
   const PRESETS = {
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
@@ -231,7 +233,7 @@
   }
 
   // Ein Teil möglichst groß auf 62×100 mm: hochkant oder 90° gedreht, je nachdem was größer wird
-  async function buildPiece(srcPage, p, margin, name) {
+  async function buildPiece(srcPage, p, margin, name, stretch = 0) {
     const { PDFDocument, degrees } = PDFLib;
     const cw = p.x1 - p.x0, ch = p.y1 - p.y0;
     const lw_pt = mm2pt(QL_W), lh_pt = mm2pt(QL_H);
@@ -244,7 +246,16 @@
     const doc = await PDFDocument.create();
     const emb = await doc.embedPage(srcPage, { left: p.x0, bottom: p.y0, right: p.x1, top: p.y1 });
     const pg = doc.addPage([lw_pt, lh_pt]);
-    if (s90 > s0) {
+    if (stretch && s90 >= s0) {
+      // Gedreht und in beiden Richtungen bis an den Rand: entlang (xs) und quer (ys) getrennt.
+      // Nur für Teile ohne Barcode/2D-Code, Verzerrung auf maxStretch begrenzt.
+      let xs = sh_pt / cw, ys = sw_pt / ch;
+      if (ys / xs > stretch) ys = xs * stretch;
+      if (xs / ys > stretch) xs = ys * stretch;
+      const cx = ox + (sw_pt - ch * ys) / 2;
+      const cy = oy + (sh_pt - cw * xs) / 2;
+      pg.drawPage(emb, { x: cx + ch * ys, y: cy, xScale: xs, yScale: ys, rotate: degrees(90) });
+    } else if (s90 > s0) {
       const sc = s90;
       const cx = ox + (sw_pt - ch * sc) / 2;
       const cy = oy + (sh_pt - cw * sc) / 2;
@@ -268,14 +279,14 @@
     const [cut1, cut2] = DPD_CUTS.map((f) => snap(crop.y1 - f * ch, hRules, DPD_SNAP * ch));
 
     const pieces = [
-      { x0: crop.x0, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Adressen' },
+      { x0: crop.x0, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Adressen', stretch: DPD_MAX_STRETCH },
       { x0: crop.x0, x1: crop.x1, y1: cut1, y0: cut2, tag: '2D-Code' },
       { x0: crop.x0, x1: crop.x1, y1: cut2, y0: crop.y0, tag: 'Barcode' },
     ];
     const out = [];
     for (let i = 0; i < pieces.length; i++) {
       const p = r ? tightCrop(r, pieces[i]) : pieces[i];
-      out.push(await buildPiece(srcPage, p, margin, `${fileName}_DPD_${i + 1}_${pieces[i].tag}.pdf`));
+      out.push(await buildPiece(srcPage, p, margin, `${fileName}_DPD_${i + 1}_${pieces[i].tag}.pdf`, pieces[i].stretch || 0));
     }
     return out;
   }
