@@ -14,21 +14,19 @@
   const BRIEF_MARGIN = 2.0, BRIEF_ROTATE = 90;
   // DPD (z. B. Vinted Shop2Shop): A6-Label oben links auf A4. Gesucht wird in der
   // oberen linken Viertelseite, Autofit schneidet eng auf den Inhalt zu.
-  // Als 1 Etikett hochkant (~0,59); geteilt in 4 Teile, jedes füllt sein Etikett (~0,97–2,0).
+  // Als 1 Etikett hochkant (~0,59); geteilt in 3 Teile, jedes einzeln möglichst groß (~0,93).
   const DPD_REGION_A4 = { x0: 0, y0: 420.9, x1: 297.6, y1: 841.89 };
   const DPD_MARGIN = 2.0;
   // Schnitte an den beiden durchgehenden Trennlinien des DPD-Labels (Anteil der Höhe von oben):
   // 1) unter der Empfängeradresse, 2) unter DPD-Box/2D-Code → Barcode & 2D-Code bleiben ganz.
   const DPD_CUTS = [0.318, 0.594];
-  const DPD_SNAP = 0.06; // Suchfenster ± Anteil der Höhe/Breite für die Trennlinie
-  // Oberer Block wird senkrecht zwischen Empfänger und Absender geteilt (Anteil der Breite)
-  const DPD_VCUT = 0.69;
+  const DPD_SNAP = 0.06; // Suchfenster ± Anteil der Höhe für die Trennlinie
 
   const PRESETS = {
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
     brief:      { label: 'DHL Brief',      hint: '1 Etikett · gedreht',     mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: false },
     briefGross: { label: 'DHL Brief Groß', hint: '1 Etikett · Auto-Zoom',   mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: true },
-    dpd:        { label: 'DPD Paket',      hint: '4 Teile · groß · 62×100 mm', mode: 'dpd3', margin: { lr: QL_MLR, tb: QL_MTB } },
+    dpd:        { label: 'DPD Paket',      hint: '3 Teile · groß · 62×100 mm', mode: 'dpd3', margin: { lr: QL_MLR, tb: QL_MTB } },
     dpdKlein:   { label: 'DPD Paket klein', hint: '1 Etikett · 62×100 mm',  mode: 'single', rotate: 0, margin: DPD_MARGIN, autofit: true, region: 'dpd', suffix: 'DPD' },
   };
 
@@ -211,27 +209,14 @@
   }
 
   // Engster Inhalts-Crop innerhalb eines Bereichs (auf schon gerasterter Seite)
-  // ignoreRules: lange Rahmenlinien zählen nicht als Inhalt (sonst bleibt z. B. beim
-  // Absender die leere untere Hälfte drin, weil die Spaltenlinien bis unten durchlaufen).
-  function tightCrop(r, region, pad = 2, ignoreRules = false) {
+  function tightCrop(r, region, pad = 2) {
     const px = r && regionPixels(r, region);
     if (!px) return region;
     const { data, w, h } = px;
-    const ink = (x, y) => { const i = (y * w + x) * 4; return data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240; };
-    const ruleCol = new Uint8Array(w), ruleRow = new Uint8Array(h);
-    if (ignoreRules) {
-      for (let x = 0; x < w; x++) { let c = 0; for (let y = 0; y < h; y++) if (ink(x, y)) c++; ruleCol[x] = c / h >= 0.5 ? 1 : 0; }
-      for (let y = 0; y < h; y++) { let c = 0; for (let x = 0; x < w; x++) if (ink(x, y)) c++; ruleRow[y] = c / w >= 0.5 ? 1 : 0; }
-      // Nachbarpixel der Linie (Kantenglättung) mit ausblenden
-      for (const arr of [ruleCol, ruleRow]) {
-        const src = arr.slice();
-        for (let k = 0; k < arr.length; k++) if (src[k]) for (let d = -2; d <= 2; d++) if (arr[k + d] !== undefined) arr[k + d] = 1;
-      }
-    }
     let minX = w, minY = h, maxX = -1, maxY = -1;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (ruleCol[x] || ruleRow[y]) continue;
-      if (ink(x, y)) {
+      const i = (y * w + x) * 4;
+      if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) {
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
@@ -273,29 +258,23 @@
     return { name, bytes: await doc.save() };
   }
 
-  // ----- DPD in 4 Teile auf 62×100 mm, jedes Teil füllt das Etikett -----
-  // 1 Empfänger · 2 Absender/Depot (Logos) · 3 DPD-Box + 2D-Code · 4 Routing + Barcode
+  // ----- DPD in 3 Teile auf 62×100 mm, jedes Teil so groß wie möglich -----
+  // 1 Kopf + Empfänger + Absender/Depot (komplett) · 2 DPD-Box + 2D-Code · 3 Routing + Barcode
   async function buildDpd3(srcPage, margin) {
     const r = await rasterPage();
     const crop = r ? tightCrop(r, dpdRegion(srcPage), 4) : await autofitCrop(dpdRegion(srcPage));
-    const ch = crop.y1 - crop.y0, cw = crop.x1 - crop.x0;
+    const ch = crop.y1 - crop.y0;
     const hRules = findRules(r, crop, 'h');
     const [cut1, cut2] = DPD_CUTS.map((f) => snap(crop.y1 - f * ch, hRules, DPD_SNAP * ch));
 
-    // Oberer Block: senkrechte Linie zwischen Empfänger und Absender suchen
-    const top = { x0: crop.x0, x1: crop.x1, y1: crop.y1, y0: cut1 };
-    const vRules = findRules(r, top, 'v', 0.6);
-    const vCut = snap(crop.x0 + DPD_VCUT * cw, vRules, DPD_SNAP * cw);
-
     const pieces = [
-      { x0: crop.x0, x1: vCut, y1: crop.y1, y0: cut1, tag: 'Empfaenger' },
-      { x0: vCut, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Absender', fill: true },
+      { x0: crop.x0, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Adressen' },
       { x0: crop.x0, x1: crop.x1, y1: cut1, y0: cut2, tag: '2D-Code' },
       { x0: crop.x0, x1: crop.x1, y1: cut2, y0: crop.y0, tag: 'Barcode' },
     ];
     const out = [];
     for (let i = 0; i < pieces.length; i++) {
-      const p = r ? tightCrop(r, pieces[i], 2, !!pieces[i].fill) : pieces[i];
+      const p = r ? tightCrop(r, pieces[i]) : pieces[i];
       out.push(await buildPiece(srcPage, p, margin, `${fileName}_DPD_${i + 1}_${pieces[i].tag}.pdf`));
     }
     return out;
