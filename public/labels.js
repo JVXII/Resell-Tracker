@@ -211,14 +211,27 @@
   }
 
   // Engster Inhalts-Crop innerhalb eines Bereichs (auf schon gerasterter Seite)
-  function tightCrop(r, region, pad = 2) {
+  // ignoreRules: lange Rahmenlinien zählen nicht als Inhalt (sonst bleibt z. B. beim
+  // Absender die leere untere Hälfte drin, weil die Spaltenlinien bis unten durchlaufen).
+  function tightCrop(r, region, pad = 2, ignoreRules = false) {
     const px = r && regionPixels(r, region);
     if (!px) return region;
     const { data, w, h } = px;
+    const ink = (x, y) => { const i = (y * w + x) * 4; return data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240; };
+    const ruleCol = new Uint8Array(w), ruleRow = new Uint8Array(h);
+    if (ignoreRules) {
+      for (let x = 0; x < w; x++) { let c = 0; for (let y = 0; y < h; y++) if (ink(x, y)) c++; ruleCol[x] = c / h >= 0.5 ? 1 : 0; }
+      for (let y = 0; y < h; y++) { let c = 0; for (let x = 0; x < w; x++) if (ink(x, y)) c++; ruleRow[y] = c / w >= 0.5 ? 1 : 0; }
+      // Nachbarpixel der Linie (Kantenglättung) mit ausblenden
+      for (const arr of [ruleCol, ruleRow]) {
+        const src = arr.slice();
+        for (let k = 0; k < arr.length; k++) if (src[k]) for (let d = -2; d <= 2; d++) if (arr[k + d] !== undefined) arr[k + d] = 1;
+      }
+    }
     let minX = w, minY = h, maxX = -1, maxY = -1;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) {
+      if (ruleCol[x] || ruleRow[y]) continue;
+      if (ink(x, y)) {
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
@@ -276,13 +289,13 @@
 
     const pieces = [
       { x0: crop.x0, x1: vCut, y1: crop.y1, y0: cut1, tag: 'Empfaenger' },
-      { x0: vCut, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Absender' },
+      { x0: vCut, x1: crop.x1, y1: crop.y1, y0: cut1, tag: 'Absender', fill: true },
       { x0: crop.x0, x1: crop.x1, y1: cut1, y0: cut2, tag: '2D-Code' },
       { x0: crop.x0, x1: crop.x1, y1: cut2, y0: crop.y0, tag: 'Barcode' },
     ];
     const out = [];
     for (let i = 0; i < pieces.length; i++) {
-      const p = r ? tightCrop(r, pieces[i]) : pieces[i];
+      const p = r ? tightCrop(r, pieces[i], 2, !!pieces[i].fill) : pieces[i];
       out.push(await buildPiece(srcPage, p, margin, `${fileName}_DPD_${i + 1}_${pieces[i].tag}.pdf`));
     }
     return out;
