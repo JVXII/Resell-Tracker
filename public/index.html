@@ -782,7 +782,7 @@
     <div class="mh-side right">
       <button class="mh-btn privacy-btn" onclick="Privacy.toggle()" aria-pressed="false" aria-label="Werte verbergen" title="Werte verbergen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="pv-eye" d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7-10-7-10-7z"/><circle class="pv-iris" cx="12" cy="12" r="3.2"/><line class="pv-slash" x1="3.5" y1="3.5" x2="20.5" y2="20.5"/></svg></button>
       <button class="mh-btn" onclick="showTab('finance')" aria-label="Finanzen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/><path d="M7 15h4"/></svg></button>
-      <button class="mh-btn" onclick="showTab('labels')" aria-label="DHL Labels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg></button>
+      <button class="mh-btn" onclick="showTab('labels')" aria-label="Versand-Labels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg></button>
       <button class="mh-btn" onclick="toggleMobileSearch()" aria-label="Suche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></button>
       <button class="mh-btn" onclick="toggleShare()" aria-label="Teilen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg></button>
     </div>
@@ -1053,11 +1053,11 @@
       </div>
     </div><!-- /charts -->
 
-    <!-- ===== DHL Labels ===== -->
+    <!-- ===== Versand-Labels (DHL/DPD) ===== -->
     <div id="labels" class="tab-content">
       <div class="lbl-layout">
         <div class="card lbl-controls">
-          <div class="card-head"><div class="card-title">DHL Label aufteilen</div></div>
+          <div class="card-head"><div class="card-title">Versand-Label aufteilen</div></div>
           <div class="lbl-drop" id="lblDrop">
             <input type="file" id="lblFile" accept="application/pdf" hidden>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="lbl-drop-ico"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5-5 5 5"/><path d="M12 5v12"/></svg>
@@ -1069,12 +1069,13 @@
             <button class="lbl-preset active" data-preset="paket"><span class="lp-name">DHL Paket</span><span class="lp-hint">3 Streifen · 62×100 mm</span></button>
             <button class="lbl-preset" data-preset="brief"><span class="lp-name">DHL Brief</span><span class="lp-hint">1 Etikett · gedreht</span></button>
             <button class="lbl-preset" data-preset="briefGross"><span class="lp-name">DHL Brief Groß</span><span class="lp-hint">1 Etikett · Auto-Zoom</span></button>
+            <button class="lbl-preset" data-preset="dpd"><span class="lp-name">DPD Paket</span><span class="lp-hint">1 Etikett · Auto-Zoom · 62×100 mm</span></button>
           </div>
           <button class="btn-add lbl-go" id="lblProcess" disabled>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7"/></svg>
             Aufteilen
           </button>
-          <div class="lbl-status" id="lblStatus">Ziehe ein DHL-Label-PDF hier rein.</div>
+          <div class="lbl-status" id="lblStatus">Ziehe ein DHL- oder DPD-Label-PDF hier rein.</div>
           <div class="lbl-note">Verarbeitung läuft lokal in deinem Browser — nichts wird hochgeladen. Drucken öffnet den Browser-Druckdialog (dort Brother QL-700 wählen).</div>
         </div>
         <div class="lbl-results" id="lblResults"></div>
@@ -2026,7 +2027,7 @@ function showTab(tab){
   document.getElementById(tab).classList.add('active');
   document.getElementById('scopeBar').style.display=['overview','charts','finance'].includes(tab)?'':'none';
   document.querySelectorAll(`.nav-link[data-tab="${tab}"], .bottom-nav-item[data-tab="${tab}"]`).forEach(el=>el.classList.add('active'));
-  const titles={overview:'Übersicht',charts:'Analytics',labels:'DHL Labels',finance:'Finanzen'};
+  const titles={overview:'Übersicht',charts:'Analytics',labels:'Versand-Labels',finance:'Finanzen'};
   const title=titles[tab]||'Übersicht';
   if(tab==='charts'){ renderProfitChart(); renderChart(); renderPlatformChart(); }
   if(tab==='finance'){ renderFinance(); renderExpenseCharts(); }

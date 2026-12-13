@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DHL Label Splitter — Browser-Portierung des Python-Tools (dhl_label_splitter.py)
+   DHL/DPD Label Splitter — Browser-Portierung des Python-Tools (dhl_label_splitter.py)
    Verarbeitung komplett clientseitig mit pdf-lib (Aufteilen) + pdf.js (Vorschau/Autofit).
    ========================================================================== */
 (function () {
@@ -12,11 +12,17 @@
   const QL_W = 62.0, QL_H = 100.0, QL_MLR = 3.0, QL_MTB = 4.0;
   const BRIEF_CROP = { x0: 39.2, y0: 632.29, x1: 282.3, y1: 753.49 };
   const BRIEF_MARGIN = 2.0, BRIEF_ROTATE = 90;
+  // DPD (z. B. Vinted Shop2Shop): A6-Label oben links auf A4. Gesucht wird in der
+  // oberen linken Viertelseite, Autofit schneidet eng auf den Inhalt zu.
+  // Hochkant (rotate 0) passt es größer auf 62 mm als gedreht (~0,59 statt ~0,43).
+  const DPD_REGION_A4 = { x0: 0, y0: 420.9, x1: 297.6, y1: 841.89 };
+  const DPD_MARGIN = 2.0;
 
   const PRESETS = {
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
     brief:      { label: 'DHL Brief',      hint: '1 Etikett · gedreht',     mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: false },
     briefGross: { label: 'DHL Brief Groß', hint: '1 Etikett · Auto-Zoom',   mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: true },
+    dpd:        { label: 'DPD Paket',      hint: '1 Etikett · 62×100 mm',   mode: 'single', rotate: 0, margin: DPD_MARGIN, autofit: true, region: 'dpd', suffix: 'DPD' },
   };
 
   let pdfjsReady = false;
@@ -81,7 +87,7 @@
     $('lblDropText').textContent = 'Label-PDF hierher ziehen';
     $('lblProcess').disabled = true;
     $('lblResults').innerHTML = '';
-    status('Ziehe ein DHL-Label-PDF hier rein.');
+    status('Ziehe ein DHL- oder DPD-Label-PDF hier rein.');
   }
 
   // ----- detect label area (Paket) -----
@@ -90,6 +96,14 @@
     const mb = page.getMediaBox ? page.getMediaBox() : { x: 0, y: 0, width, height };
     if (Math.abs(width - 595.28) < 5 && Math.abs(height - 841.89) < 5) return { ...DEFAULT_CROP };
     return { x0: mb.x, y0: mb.y, x1: mb.x + mb.width, y1: mb.y + mb.height };
+  }
+
+  // ----- Suchbereich DPD: A4 → obere linke Viertelseite, sonst ganze Seite -----
+  function dpdRegion(page) {
+    const { width, height } = page.getSize();
+    const isA4 = Math.abs(width - 595.28) < 5 && Math.abs(height - 841.89) < 5;
+    if (isA4) return { ...DPD_REGION_A4 };
+    return { x0: 0, y0: 0, x1: width, y1: height };
   }
 
   // ----- Autofit: engster Inhalts-Crop via pdf.js Raster -----
@@ -160,7 +174,7 @@
   }
 
   // ----- single (Brief / Brief Groß), rotate 90 -----
-  async function buildSingle(srcPage, crop, rotate, margin) {
+  async function buildSingle(srcPage, crop, rotate, margin, suffix = 'Brief') {
     const { PDFDocument, degrees } = PDFLib;
     const cw = crop.x1 - crop.x0, ch = crop.y1 - crop.y0;
     const lw_pt = mm2pt(QL_W), lh_pt = mm2pt(QL_H);
@@ -187,7 +201,7 @@
       const cy = oy + (sh_pt - ch * sc) / 2;
       pg.drawPage(emb, { x: cx, y: cy, xScale: sc, yScale: sc });
     }
-    return [{ name: `${fileName}_Brief.pdf`, bytes: await doc.save() }];
+    return [{ name: `${fileName}_${suffix}.pdf`, bytes: await doc.save() }];
   }
 
   // ----- Hauptablauf -----
@@ -204,9 +218,9 @@
       if (preset.mode === 'split3') {
         outputs = await buildSplit3(srcPage, detectCrop(srcPage));
       } else {
-        let crop = { ...BRIEF_CROP };
+        let crop = preset.region === 'dpd' ? dpdRegion(srcPage) : { ...BRIEF_CROP };
         if (preset.autofit) crop = await autofitCrop(crop);
-        outputs = await buildSingle(srcPage, crop, preset.rotate, preset.margin);
+        outputs = await buildSingle(srcPage, crop, preset.rotate, preset.margin, preset.suffix);
       }
       await renderResults(outputs);
       status(`Fertig — ${outputs.length} Etikett${outputs.length > 1 ? 'en' : ''} erstellt.`, 'ok');
