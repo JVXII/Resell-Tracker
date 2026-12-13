@@ -28,7 +28,7 @@
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
     brief:      { label: 'DHL Brief',      hint: '1 Etikett · gedreht',     mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: false },
     briefGross: { label: 'DHL Brief Groß', hint: '1 Etikett · Auto-Zoom',   mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: true },
-    dpd:        { label: 'DPD Paket',      hint: '4 Teile · groß · 62×100 mm', mode: 'dpd3', margin: DPD_MARGIN },
+    dpd:        { label: 'DPD Paket',      hint: '4 Teile · groß · 62×100 mm', mode: 'dpd3', margin: { lr: QL_MLR, tb: QL_MTB } },
     dpdKlein:   { label: 'DPD Paket klein', hint: '1 Etikett · 62×100 mm',  mode: 'single', rotate: 0, margin: DPD_MARGIN, autofit: true, region: 'dpd', suffix: 'DPD' },
   };
 
@@ -237,8 +237,10 @@
     const { PDFDocument, degrees } = PDFLib;
     const cw = p.x1 - p.x0, ch = p.y1 - p.y0;
     const lw_pt = mm2pt(QL_W), lh_pt = mm2pt(QL_H);
-    const sw_pt = mm2pt(QL_W - 2 * margin), sh_pt = mm2pt(QL_H - 2 * margin);
-    const ox = mm2pt(margin), oy = mm2pt(margin);
+    // Ränder wie bei den DHL-Streifen (3 mm seitlich, 4 mm oben/unten): die druckt der
+    // QL-700 vollständig; mit 2 mm wurde bei randvollen Teilen etwas abgeschnitten.
+    const sw_pt = mm2pt(QL_W - 2 * margin.lr), sh_pt = mm2pt(QL_H - 2 * margin.tb);
+    const ox = mm2pt(margin.lr), oy = mm2pt(margin.tb);
     const s0 = Math.min(sw_pt / cw, sh_pt / ch);
     const s90 = Math.min(sw_pt / ch, sh_pt / cw);
     const doc = await PDFDocument.create();
