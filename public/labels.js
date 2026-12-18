@@ -24,7 +24,11 @@
   // Etikett 1 (nur Text, kein Code) darf quer gestreckt werden, damit es bis an den Rand geht
   const DPD_MAX_STRETCH = 1.5;
   // GLS (z. B. Vinted ShopReturnService): A6-Label mit 2D-Code oben und Adressbox darunter.
-  // Passt hochkant auf ein Etikett (~0,73); Autofit schneidet eng auf den Inhalt zu.
+  // Als 1 Etikett hochkant (~0,73); geteilt in 3 Teile: 2D-Code · Kopf/Absender · Empfänger.
+  // Schnitt 1 an der Linie unter dem 2D-Code, Schnitt 2 in der leeren Zeile zwischen
+  // Absender und Kunden-ID/Empfänger (dort geht keine Schrift durch).
+  const GLS_CUTS = [0.352, 0.533];
+  const GLS_GAP = 0.05; // Suchfenster ± Anteil der Höhe für die leere Zeile
 
   const PRESETS = {
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
@@ -32,7 +36,8 @@
     briefGross: { label: 'DHL Brief Groß', hint: '1 Etikett · Auto-Zoom',   mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: true },
     dpd:        { label: 'DPD Paket',      hint: '3 Teile · groß · 62×100 mm', mode: 'dpd3', margin: { lr: QL_MLR, tb: QL_MTB } },
     dpdKlein:   { label: 'DPD Paket klein', hint: '1 Etikett · 62×100 mm',  mode: 'single', rotate: 0, margin: DPD_MARGIN, autofit: true, region: 'dpd', suffix: 'DPD' },
-    gls:        { label: 'GLS Paket',      hint: '1 Etikett · Auto-Zoom · 62×100 mm', mode: 'gls', margin: { lr: QL_MLR, tb: QL_MTB } },
+    gls:        { label: 'GLS Paket',      hint: '3 Teile · groß · 62×100 mm', mode: 'gls3', margin: { lr: QL_MLR, tb: QL_MTB } },
+    glsKlein:   { label: 'GLS Paket klein', hint: '1 Etikett · Auto-Zoom · 62×100 mm', mode: 'gls', margin: { lr: QL_MLR, tb: QL_MTB } },
   };
 
   let pdfjsReady = false;
@@ -303,6 +308,58 @@
     return [await buildPiece(srcPage, crop, margin, `${fileName}_GLS.pdf`)];
   }
 
+  // Mitte der längsten leeren Strecke in [yLo, yHi] (PDF-pt) → dort schneiden, ohne Schrift zu treffen.
+  // Längste Strecke statt erste leere Zeile: gedrehte Schrift hat zwischen den Buchstaben
+  // auch einzelne leere Zeilen, ein Schnitt dort würde mitten durch das Wort gehen.
+  function emptiestRow(r, region, yLo, yHi) {
+    const px = r && regionPixels(r, { ...region, y0: yLo, y1: yHi });
+    if (!px) return (yLo + yHi) / 2;
+    const { data, w, h } = px;
+    const counts = [];
+    for (let y = 0; y < h; y++) {
+      let cnt = 0;
+      for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (data[i] < 200) cnt++; }
+      counts.push(cnt);
+    }
+    const min = Math.min(...counts);
+    let bestStart = 0, bestLen = 0, start = -1;
+    for (let y = 0; y <= h; y++) {
+      const empty = y < h && counts[y] <= min; // nur Rahmenlinien, keine Schrift
+      if (empty && start < 0) start = y;
+      if (!empty && start >= 0) {
+        if (y - start > bestLen) { bestLen = y - start; bestStart = start; }
+        start = -1;
+      }
+    }
+    return yHi - (bestStart + (bestLen - 1) / 2) / r.scale;
+  }
+
+  // ----- GLS in 3 Teile auf 62×100 mm, jedes Teil so groß wie möglich -----
+  async function buildGls3(srcPage, margin) {
+    const { width, height } = srcPage.getSize();
+    const page = { x0: 0, y0: 0, x1: width, y1: height };
+    const r = await rasterPage();
+    const crop = r ? tightCrop(r, page, 2) : await autofitCrop(page);
+    const ch = crop.y1 - crop.y0;
+    const hRules = findRules(r, crop, 'h');
+    const cut1 = snap(crop.y1 - GLS_CUTS[0] * ch, hRules, DPD_SNAP * ch);
+    const t2 = crop.y1 - GLS_CUTS[1] * ch;
+    const cut2 = r ? emptiestRow(r, crop, t2 - GLS_GAP * ch, t2 + GLS_GAP * ch) : t2;
+
+    const pieces = [
+      // knapp über der Linie enden, sonst zieht die Linie den Code-Zuschnitt auf volle Breite
+      { x0: crop.x0, x1: crop.x1, y1: crop.y1, y0: cut1 + 1.5, tag: '2D-Code' },
+      { x0: crop.x0, x1: crop.x1, y1: cut1, y0: cut2, tag: 'Absender', stretch: DPD_MAX_STRETCH },
+      { x0: crop.x0, x1: crop.x1, y1: cut2, y0: crop.y0, tag: 'Empfaenger', stretch: DPD_MAX_STRETCH },
+    ];
+    const out = [];
+    for (let i = 0; i < pieces.length; i++) {
+      const p = r ? tightCrop(r, pieces[i]) : pieces[i];
+      out.push(await buildPiece(srcPage, p, margin, `${fileName}_GLS_${i + 1}_${pieces[i].tag}.pdf`, pieces[i].stretch || 0));
+    }
+    return out;
+  }
+
   // ----- split3 (Paket) -----
   async function buildSplit3(srcPage, crop) {
     const { PDFDocument } = PDFLib;
@@ -375,6 +432,8 @@
         outputs = await buildSplit3(srcPage, detectCrop(srcPage));
       } else if (preset.mode === 'dpd3') {
         outputs = await buildDpd3(srcPage, preset.margin);
+      } else if (preset.mode === 'gls3') {
+        outputs = await buildGls3(srcPage, preset.margin);
       } else if (preset.mode === 'gls') {
         outputs = await buildGls(srcPage, preset.margin);
       } else {
