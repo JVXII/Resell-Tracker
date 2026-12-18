@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DHL/DPD Label Splitter — Browser-Portierung des Python-Tools (dhl_label_splitter.py)
+   DHL/DPD/GLS Label Splitter — Browser-Portierung des Python-Tools (dhl_label_splitter.py)
    Verarbeitung komplett clientseitig mit pdf-lib (Aufteilen) + pdf.js (Vorschau/Autofit).
    ========================================================================== */
 (function () {
@@ -23,6 +23,8 @@
   const DPD_SNAP = 0.06; // Suchfenster ± Anteil der Höhe für die Trennlinie
   // Etikett 1 (nur Text, kein Code) darf quer gestreckt werden, damit es bis an den Rand geht
   const DPD_MAX_STRETCH = 1.5;
+  // GLS (z. B. Vinted ShopReturnService): A6-Label mit 2D-Code oben und Adressbox darunter.
+  // Passt hochkant auf ein Etikett (~0,73); Autofit schneidet eng auf den Inhalt zu.
 
   const PRESETS = {
     paket:      { label: 'DHL Paket',      hint: '3 Streifen · 62×100 mm', mode: 'split3' },
@@ -30,6 +32,7 @@
     briefGross: { label: 'DHL Brief Groß', hint: '1 Etikett · Auto-Zoom',   mode: 'single', rotate: BRIEF_ROTATE, margin: BRIEF_MARGIN, autofit: true },
     dpd:        { label: 'DPD Paket',      hint: '3 Teile · groß · 62×100 mm', mode: 'dpd3', margin: { lr: QL_MLR, tb: QL_MTB } },
     dpdKlein:   { label: 'DPD Paket klein', hint: '1 Etikett · 62×100 mm',  mode: 'single', rotate: 0, margin: DPD_MARGIN, autofit: true, region: 'dpd', suffix: 'DPD' },
+    gls:        { label: 'GLS Paket',      hint: '1 Etikett · Auto-Zoom · 62×100 mm', mode: 'gls', margin: { lr: QL_MLR, tb: QL_MTB } },
   };
 
   let pdfjsReady = false;
@@ -94,7 +97,7 @@
     $('lblDropText').textContent = 'Label-PDF hierher ziehen';
     $('lblProcess').disabled = true;
     $('lblResults').innerHTML = '';
-    status('Ziehe ein DHL- oder DPD-Label-PDF hier rein.');
+    status('Ziehe ein DHL-, DPD- oder GLS-Label-PDF hier rein.');
   }
 
   // ----- detect label area (Paket) -----
@@ -291,6 +294,15 @@
     return out;
   }
 
+  // ----- GLS: ganze Seite eng zuschneiden, als 1 Etikett möglichst groß (QL-Ränder) -----
+  async function buildGls(srcPage, margin) {
+    const { width, height } = srcPage.getSize();
+    const page = { x0: 0, y0: 0, x1: width, y1: height };
+    const r = await rasterPage();
+    const crop = r ? tightCrop(r, page, 2) : await autofitCrop(page);
+    return [await buildPiece(srcPage, crop, margin, `${fileName}_GLS.pdf`)];
+  }
+
   // ----- split3 (Paket) -----
   async function buildSplit3(srcPage, crop) {
     const { PDFDocument } = PDFLib;
@@ -363,6 +375,8 @@
         outputs = await buildSplit3(srcPage, detectCrop(srcPage));
       } else if (preset.mode === 'dpd3') {
         outputs = await buildDpd3(srcPage, preset.margin);
+      } else if (preset.mode === 'gls') {
+        outputs = await buildGls(srcPage, preset.margin);
       } else {
         let crop = preset.region === 'dpd' ? dpdRegion(srcPage) : { ...BRIEF_CROP };
         if (preset.autofit) crop = await autofitCrop(crop);
